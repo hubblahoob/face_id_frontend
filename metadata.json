@@ -1,0 +1,7 @@
+{
+  "name": "FaceAuth Sentinel",
+  "description": "Enterprise Grade Face Attendance System Frontend",
+  "requestFramePermissions": [
+    "camera"
+  ]
+}
