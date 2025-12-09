@@ -7,6 +7,14 @@ export interface AttendanceRecord {
   photoUrl: string; // URL or Base64
 }
 
+export interface Employee {
+  id: number;
+  name: string;
+  email: string;
+  photoUrl?: string;
+  created_at?: string;
+}
+
 export interface ApiError {
   message: string;
   status: number;

@@ -1,99 +1,186 @@
 import { AttendanceRecord } from '../types';
 
 const BASE_URL = 'http://127.0.0.1:8000/api';
+const STORAGE_URL = 'http://127.0.0.1:8000/storage/';
 
-// Dummy data generator for fallback
-const getDummyHistory = (): AttendanceRecord[] => [
-  {
-    id: 1,
-    name: "Andi Saputra",
-    timestamp: new Date().toISOString(),
-    status: 'Masuk',
-    score: 98.5,
-    photoUrl: "https://picsum.photos/100/100?random=1"
-  },
-  {
-    id: 2,
-    name: "Budi Santoso",
-    timestamp: new Date(Date.now() - 3600000).toISOString(),
-    status: 'Terlambat',
-    score: 88.2,
-    photoUrl: "https://picsum.photos/100/100?random=2"
-  },
-  {
-    id: 3,
-    name: "Citra Lestari",
-    timestamp: new Date(Date.now() - 7200000).toISOString(),
-    status: 'Masuk',
-    score: 95.0,
-    photoUrl: "https://picsum.photos/100/100?random=3"
-  }
-];
-
+// --- 1. KIRIM ABSENSI (User) ---
 export const submitAttendance = async (imageBlob: Blob): Promise<{ success: boolean; message: string; data?: any }> => {
   const formData = new FormData();
   formData.append('image', imageBlob, 'capture.jpg');
-  formData.append('timestamp', new Date().toISOString());
 
   try {
     const response = await fetch(`${BASE_URL}/absen`, {
       method: 'POST',
       body: formData,
+      headers: { 'Accept': 'application/json' }
     });
 
+    const result = await response.json();
+
     if (!response.ok) {
-      const errorData = await response.json().catch(() => ({}));
-      throw new Error(errorData.message || `Server Error: ${response.status}`);
+      throw new Error(result.message || 'Gagal melakukan absensi.');
     }
 
-    const data = await response.json();
-    return { success: true, message: 'Absensi Berhasil!', data };
+    return { 
+      success: true, 
+      message: result.message, 
+      data: {
+        name: result.data.full_name,
+        photoUrl: result.data.image_path ? `${STORAGE_URL}${result.data.image_path}` : null
+      }
+    };
+
   } catch (error: any) {
-    console.error("API Error:", error);
-    // For demo purposes, we simulate success if the backend is unreachable
-    if (error.message.includes('Failed to fetch') || error.message.includes('NetworkError')) {
-       console.warn("Backend unavailable, simulating success for demo.");
-       await new Promise(resolve => setTimeout(resolve, 1500)); // Fake delay
-       return { success: true, message: '[DEMO] Backend tidak terdeteksi, simulasi sukses.', data: { name: 'User Demo' } };
-    }
-    return { success: false, message: error.message || 'Gagal melakukan absensi.' };
+    console.error("Real API Error:", error);
+    return { success: false, message: error.message || 'Terjadi kesalahan sistem.' };
   }
 };
 
+// --- 2. AMBIL RIWAYAT (Admin) ---
 export const fetchHistory = async (): Promise<AttendanceRecord[]> => {
   try {
-    const response = await fetch(`${BASE_URL}/riwayat`);
-    if (!response.ok) throw new Error("Failed to fetch history");
+    const response = await fetch(`${BASE_URL}/history`);
     
-    const data = await response.json();
-    return data.data || []; 
+    if (!response.ok) throw new Error("Gagal mengambil data dari server.");
+    
+    const json = await response.json();
+    
+    // Mapping Data Real dari Laravel
+    return json.data.map((item: any) => ({
+        id: item.id,
+        name: item.full_name,
+        timestamp: item.created_at,
+        status: item.status,
+        score: item.similarity !== undefined ? Math.round((1 - parseFloat(item.similarity)) * 100) : 0,
+        photoUrl: item.image_path ? `${STORAGE_URL}${item.image_path}` : null
+    }));
+
   } catch (error) {
-    console.warn("Failed to connect to backend, using dummy data for Dashboard UI.");
-    return getDummyHistory();
+    console.error("Fetch History Error:", error);
+    throw error; // Lempar error agar UI tahu bahwa data gagal dimuat
   }
 };
 
-export const downloadAttendanceReport = async (month: number, year: number): Promise<Blob> => {
+// --- 3. TAMBAH KARYAWAN BARU (Admin) ---
+export const addEmployee = async (name: string, email: string, faceImage: File): Promise<{ success: boolean; message: string }> => {
+  const formData = new FormData();
+  formData.append('name', name);
+  formData.append('email', email);
+  formData.append('photo', faceImage); 
+
   try {
-    const response = await fetch(`${BASE_URL}/export-csv?month=${month}&year=${year}`, {
-      method: 'GET',
+    const response = await fetch(`${BASE_URL}/employees`, { 
+      method: 'POST',
+      body: formData,
+      headers: { 'Accept': 'application/json' }
     });
 
+    const result = await response.json();
+
     if (!response.ok) {
-      throw new Error('Gagal mengunduh laporan dari server');
+      throw new Error(result.message || 'Gagal menambahkan karyawan.');
     }
 
-    return await response.blob();
+    return { success: true, message: 'Karyawan berhasil disimpan & didaftarkan ke AI.' };
+
+  } catch (error: any) {
+    console.error("Add Employee Error:", error);
+    return { success: false, message: error.message || 'Gagal menghubungi server.' };
+  }
+};
+
+// --- 4. DOWNLOAD CSV ---
+export const downloadAttendanceReport = async (month: number, year: number): Promise<Blob> => {
+  const response = await fetch(`${BASE_URL}/export-csv?month=${month}&year=${year}`, {
+    method: 'GET',
+  });
+
+  if (!response.ok) {
+    throw new Error('Gagal mengunduh laporan.');
+  }
+
+  return await response.blob();
+};
+
+// --- 5. GET ALL EMPLOYEES (Admin) ---
+export const fetchEmployees = async (): Promise<any[]> => {
+  try {
+    const response = await fetch(`${BASE_URL}/employees`);
+    
+    if (!response.ok) throw new Error("Gagal mengambil data karyawan.");
+    
+    const json = await response.json();
+    return json.data || [];
   } catch (error) {
-    console.warn("Backend Export Failed (Simulating CSV for Demo)", error);
+    console.error("Fetch Employees Error:", error);
+    throw error;
+  }
+};
+
+// --- 6. GET SINGLE EMPLOYEE (Admin) ---
+export const fetchEmployee = async (id: number): Promise<any> => {
+  try {
+    const response = await fetch(`${BASE_URL}/employees/${id}`);
     
-    // Fallback: Generate a dummy CSV blob client-side so the UI functionality can be tested
-    await new Promise(resolve => setTimeout(resolve, 2000)); // Simulate network delay
+    if (!response.ok) throw new Error("Gagal mengambil data karyawan.");
     
-    const dummyHeader = "Tanggal,Jam,Nama Karyawan,Status,Skor Kemiripan\n";
-    const dummyRow1 = `2023-${month}-01,08:00,Andi Saputra,Masuk,98.5%\n`;
-    const dummyRow2 = `2023-${month}-02,08:15,Budi Santoso,Terlambat,88.2%\n`;
-    
-    return new Blob([dummyHeader + dummyRow1 + dummyRow2], { type: 'text/csv' });
+    const json = await response.json();
+    return json.data;
+  } catch (error) {
+    console.error("Fetch Employee Error:", error);
+    throw error;
+  }
+};
+
+// --- 7. UPDATE EMPLOYEE (Admin) ---
+export const updateEmployee = async (id: number, name: string, email: string, faceImage?: File): Promise<{ success: boolean; message: string }> => {
+  const formData = new FormData();
+  formData.append('_method', 'PUT');
+  formData.append('name', name);
+  formData.append('email', email);
+  if (faceImage) {
+    formData.append('photo', faceImage);
+  }
+
+  try {
+    const response = await fetch(`${BASE_URL}/employees/${id}`, { 
+      method: 'POST',
+      body: formData,
+      headers: { 'Accept': 'application/json' }
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.message || 'Gagal memperbarui karyawan.');
+    }
+
+    return { success: true, message: 'Karyawan berhasil diperbarui.' };
+
+  } catch (error: any) {
+    console.error("Update Employee Error:", error);
+    return { success: false, message: error.message || 'Gagal menghubungi server.' };
+  }
+};
+
+// --- 8. DELETE EMPLOYEE (Admin) ---
+export const deleteEmployee = async (id: number): Promise<{ success: boolean; message: string }> => {
+  try {
+    const response = await fetch(`${BASE_URL}/employees/${id}`, { 
+      method: 'DELETE',
+      headers: { 'Accept': 'application/json' }
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.message || 'Gagal menghapus karyawan.');
+    }
+
+    return { success: true, message: 'Karyawan berhasil dihapus.' };
+
+  } catch (error: any) {
+    console.error("Delete Employee Error:", error);
+    return { success: false, message: error.message || 'Gagal menghubungi server.' };
   }
 };

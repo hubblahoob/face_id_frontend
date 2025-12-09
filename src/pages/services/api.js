@@ -1,32 +1,63 @@
 import axios from 'axios';
 
-// Alamat Backend Laravel Anda
 const API_URL = 'http://127.0.0.1:8000/api';
 
-// Fungsi untuk mengambil data riwayat absen dari Laravel
+// --- FUNGSI 1: AMBIL RIWAYAT (Untuk Admin) ---
 export const fetchHistory = async () => {
   try {
     const response = await axios.get(`${API_URL}/history`);
-    
-    // Kita harus merapikan data dari Laravel agar cocok dengan tabel Next.js
-    // Laravel format: { id, full_name, created_at, status, similarity, image_path }
-    
-    const dataRapi = response.data.data.map(item => ({
+    const rawData = response.data.data ? response.data.data : response.data;
+
+    return rawData.map(item => ({
       id: item.id,
-      name: item.full_name, // Di tabel Next.js pakai 'name', di Laravel 'full_name'
+      name: item.full_name || 'Tanpa Nama',
       timestamp: item.created_at,
       status: item.status,
-      // Ubah angka desimal (0.1) jadi Persen (90%)
-      // Rumus: Semakin kecil similarity, semakin tinggi skornya
-      score: Math.round((1 - parseFloat(item.similarity)) * 100),
-      // Gabungkan URL dasar storage dengan nama file gambar
+      score: item.similarity !== undefined ? Math.round((1 - parseFloat(item.similarity)) * 100) : 0,
       photoUrl: item.image_path ? `http://127.0.0.1:8000/storage/${item.image_path}` : null
     }));
+  } catch (error) {
+    console.error("Gagal ambil history:", error);
+    return [];
+  }
+};
 
-    return dataRapi;
+// --- FUNGSI 2: KIRIM ABSENSI (Untuk Scan Wajah) ---
+// Ini fungsi baru yang dipanggil oleh halaman Scan
+export const submitAttendance = async (imageBlob) => {
+  const formData = new FormData();
+  formData.append('image', imageBlob, 'capture.jpg');
+
+  try {
+    const response = await axios.post(`${API_URL}/absen`, formData, {
+      headers: {
+        'Content-Type': 'multipart/form-data',
+        'Accept': 'application/json'
+      }
+    });
+
+    // Jika sukses (200 OK)
+    return {
+      success: true,
+      message: response.data.message,
+      data: {
+        name: response.data.data.full_name,
+        photoUrl: response.data.data.image_path ? `http://127.0.0.1:8000/storage/${response.data.data.image_path}` : null
+      }
+    };
 
   } catch (error) {
-    console.error("Gagal koneksi ke Laravel:", error);
-    return []; // Kalau error, kembalikan tabel kosong
+    console.error("Gagal Absen:", error);
+    
+    // Ambil pesan error dari Laravel jika ada
+    let errorMessage = 'Terjadi kesalahan sistem.';
+    if (error.response && error.response.data && error.response.data.message) {
+      errorMessage = error.response.data.message;
+    }
+
+    return {
+      success: false,
+      message: errorMessage
+    };
   }
 };
